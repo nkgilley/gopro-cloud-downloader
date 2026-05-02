@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GoPro Cloud Downloader</title>
+    <style>
+        body { font-family: sans-serif; background: #f4f4f9; color: #333; margin: 0; padding: 20px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .controls { display: flex; gap: 10px; align-items: center; margin-bottom: 20px; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
+        .card { background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); position: relative; }
+        .card img { width: 100%; height: 150px; object-fit: cover; background: #eee; }
+        .card-content { padding: 10px; }
+        .card-title { font-size: 14px; font-weight: bold; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .status { font-size: 12px; margin-bottom: 5px; }
+        .status-pending { color: #888; }
+        .status-downloading { color: #007bff; font-weight: bold; }
+        .status-downloaded { color: #28a745; font-weight: bold; }
+        .status-error { color: #dc3545; }
+        .btn { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        .btn-primary { background: #007bff; color: #fff; }
+        .btn-success { background: #28a745; color: #fff; }
+        .btn-disabled { background: #ccc; cursor: not-allowed; }
+        .btn-outline { background: #fff; color: #007bff; border: 1px solid #007bff; }
+        .btn-active { background: #007bff; color: #fff; }
+        
+        table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f8f9fa; cursor: pointer; user-select: none; }
+        th:hover { background: #e9ecef; }
+        .row-thumb { width: 60px; height: 40px; object-fit: cover; border-radius: 4px; vertical-align: middle; }
+        
+        .pagination-container { display: flex; justify-content: center; gap: 5px; margin: 40px 0; }
+        .page-btn { padding: 8px 12px; border: 1px solid #ddd; background: #fff; cursor: pointer; border-radius: 4px; }
+        .page-btn:hover { background: #f8f9fa; }
+        .page-btn.active { background: #007bff; color: #fff; border-color: #007bff; }
+        .page-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+
+        /* Modal Styles */
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); }
+        .modal-content { background: #fff; margin: 10% auto; padding: 25px; border-radius: 8px; width: 500px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        .modal h2 { margin-top: 0; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <h1>GoPro Cloud Library</h1>
+            <div id="stats" style="font-size: 14px; color: #666;">Loading stats...</div>
+        </div>
+        <div>
+            <button id="settings-btn" class="btn btn-outline" style="margin-right: 10px;">Settings</button>
+            <button id="sync-btn" class="btn btn-primary">Sync Library</button>
+            <button id="download-all-btn" class="btn btn-success">Download All</button>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="modal">
+        <div class="modal-content" style="width: 600px; margin: 5% auto;">
+            <h2>Settings</h2>
+            
+            <div style="background: #e7f3ff; padding: 15px; border-radius: 8px; margin-bottom: 20px; font-size: 13px; line-height: 1.4; border: 1px solid #b3d7ff;">
+                <strong>How to get your credentials:</strong>
+                <ol style="margin-top: 5px; padding-left: 20px;">
+                    <li>Log in to <a href="https://plus.gopro.com/media-library/" target="_blank">gopro.com/media-library</a></li>
+                    <li>Open <strong>Developer Tools</strong> (Press F12 or Right-click -> Inspect)</li>
+                    <li>Go to the <strong>Application</strong> tab (Chrome/Edge) or <strong>Storage</strong> tab (Firefox)</li>
+                    <li>In the sidebar, expand <strong>Cookies</strong> and select <code>https://plus.gopro.com</code></li>
+                    <li>Search for and copy:
+                        <ul style="margin-top: 3px;">
+                            <li><code>gp_access_token</code> → Paste into <strong>Auth Token</strong></li>
+                            <li><code>gp_user_id</code> → Paste into <strong>User ID</strong></li>
+                        </ul>
+                    </li>
+                </ol>
+            </div>
+
+            <div style="margin-bottom: 15px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">Auth Token (gp_access_token)</label>
+                <input type="text" id="setting-token" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+            </div>
+            <div style="margin-bottom: 15px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">User ID (gp_user_id)</label>
+                <input type="text" id="setting-user" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+            </div>
+            <div style="margin-bottom: 15px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">Download Directory</label>
+                <input type="text" id="setting-dir" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                <small style="color: #666;">Absolute path to your SMB mount or local folder.</small>
+            </div>
+            <div style="margin-bottom: 20px;">
+                <label style="display: block; margin-bottom: 5px; font-weight: bold;">Database URL</label>
+                <input type="text" id="setting-db" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px;">
+                <small style="color: #666; display: block; margin-top: 5px;">
+                    SQLAlchemy format:<br>
+                    • <b>SQLite:</b> sqlite:///gopro_media.db<br>
+                    • <b>Postgres:</b> postgresql://user:password@localhost:5432/dbname
+                </small>
+            </div>
+            <div style="text-align: right; gap: 10px; display: flex; justify-content: flex-end;">
+                <button id="settings-cancel" class="btn btn-outline">Cancel</button>
+                <button id="settings-save" class="btn btn-primary">Save Settings</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <div style="flex-grow: 1;">
+            <button id="view-card-btn" class="btn btn-outline btn-active">Grid View</button>
+            <button id="view-table-btn" class="btn btn-outline">Table View</button>
+        </div>
+        <div style="font-size: 14px;">
+            Sort by: 
+            <select id="sort-select" style="padding: 5px; border-radius: 4px;">
+                <option value="date">Date (Newest)</option>
+                <option value="name">Name</option>
+                <option value="size">Size</option>
+                <option value="status">Status</option>
+            </select>
+        </div>
+    </div>
+
+    <div id="media-grid" class="grid"></div>
+    <div id="media-table-container" style="display: none;">
+        <table id="media-table">
+            <thead>
+                <tr>
+                    <th>Thumb</th>
+                    <th data-sort="name">Name</th>
+                    <th data-sort="date">Date</th>
+                    <th data-sort="size">Size</th>
+                    <th data-sort="status">Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="table-body"></tbody>
+        </table>
+    </div>
+
+    <div id="pagination-container" class="pagination-container"></div>
+
+    <script>
+        let currentPage = 1;
+        const perPage = 24;
+        let totalPages = 1;
+        let currentView = 'card';
+        let currentSort = 'date';
+        let currentOrder = 'desc';
+
+        const placeholder = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22250%22 height=%22150%22%3E%3Crect width=%22250%22 height=%22150%22 fill=%22%23eee%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22middle%22 text-anchor=%22middle%22 font-family=%22sans-serif%22 font-size=%2214%22 fill=%22%23999%22%3ENo Thumbnail%3C/text%3E%3C/svg%3E";
+
+        function formatBytes(bytes, decimals = 2) {
+            if (!bytes || bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const dm = decimals < 0 ? 0 : decimals;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+        }
+
+        async function updateStats() {
+            try {
+                const res = await fetch('/api/stats');
+                const data = await res.json();
+                const statsEl = document.getElementById('stats');
+                statsEl.innerHTML = `
+                    ${data.total_items} items total | 
+                    ${data.pending_items} pending (${formatBytes(data.pending_size_bytes)}) | 
+                    Free: ${formatBytes(data.free_space_bytes)}
+                `;
+                
+                const dlAllBtn = document.getElementById('download-all-btn');
+                if (!data.has_space && data.pending_items > 0) {
+                    dlAllBtn.title = "Not enough space!";
+                    dlAllBtn.style.opacity = "0.5";
+                } else {
+                    dlAllBtn.title = "";
+                    dlAllBtn.style.opacity = "1";
+                }
+            } catch(e) {}
+        }
+
+        function createCard(item) {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.setAttribute('data-id', item.id);
+            const sizeStr = item.file_size ? formatBytes(item.file_size) : 'Unknown size';
+            card.innerHTML = `
+                <img src="${item.thumbnail_url || placeholder}" alt="Thumbnail" onerror="this.onerror=null;this.src=placeholder;">
+                <div class="card-content">
+                    <div class="card-title" title="${item.filename}">${item.content_title || item.filename || item.id}</div>
+                    <div class="status status-${item.status}">Status: ${item.status}</div>
+                    <div style="font-size: 11px; color: #888; margin-bottom: 10px;">Size: ${sizeStr}</div>
+                    <button class="btn ${item.status === 'downloading' ? 'btn-disabled' : 'btn-success'}" 
+                            onclick="downloadMedia('${item.id}')" 
+                            ${item.status === 'downloading' ? 'disabled' : ''}>
+                        ${item.status === 'downloaded' ? 'Redownload' : item.status === 'downloading' ? 'Downloading...' : 'Download'}
+                    </button>
+                </div>
+            `;
+            return card;
+        }
+
+        function createTableRow(item) {
+            const row = document.createElement('tr');
+            row.setAttribute('data-id', item.id);
+            const sizeStr = item.file_size ? formatBytes(item.file_size) : '-';
+            const date = item.created_at ? item.created_at.split('T')[0] : '-';
+            row.innerHTML = `
+                <td><img src="${item.thumbnail_url || placeholder}" class="row-thumb" onerror="this.onerror=null;this.src=placeholder;"></td>
+                <td><div style="max-width: 200px; overflow: hidden; text-overflow: ellipsis;" title="${item.filename}">${item.content_title || item.filename || item.id}</div></td>
+                <td>${date}</td>
+                <td>${sizeStr}</td>
+                <td class="status status-${item.status}">${item.status}</td>
+                <td>
+                    <button class="btn ${item.status === 'downloading' ? 'btn-disabled' : 'btn-success'}" 
+                            onclick="downloadMedia('${item.id}')" 
+                            ${item.status === 'downloading' ? 'disabled' : ''}>
+                        ${item.status === 'downloaded' ? 'Redownload' : item.status === 'downloading' ? 'DL...' : 'Download'}
+                    </button>
+                </td>
+            `;
+            return row;
+        }
+
+        async function fetchMedia() {
+            const res = await fetch(`/api/media?page=${currentPage}&per_page=${perPage}&sort_by=${currentSort}&order=${currentOrder}`);
+            const data = await res.json();
+            const grid = document.getElementById('media-grid');
+            const tableBody = document.getElementById('table-body');
+            
+            grid.innerHTML = '';
+            tableBody.innerHTML = '';
+            totalPages = data.pages;
+            
+            data.items.forEach(item => {
+                grid.appendChild(createCard(item));
+                tableBody.appendChild(createTableRow(item));
+            });
+
+            renderPagination();
+        }
+
+        function renderPagination() {
+            const container = document.getElementById('pagination-container');
+            container.innerHTML = '';
+
+            if (totalPages <= 1) return;
+
+            // Previous
+            const prevBtn = document.createElement('button');
+            prevBtn.className = 'page-btn';
+            prevBtn.innerText = 'Prev';
+            prevBtn.disabled = currentPage === 1;
+            prevBtn.onclick = () => { currentPage--; fetchMedia(); };
+            container.appendChild(prevBtn);
+
+            // Page numbers (simplified: show current, few before and after)
+            const startPage = Math.max(1, currentPage - 2);
+            const endPage = Math.min(totalPages, currentPage + 2);
+
+            if (startPage > 1) {
+                const firstBtn = document.createElement('button');
+                firstBtn.className = 'page-btn';
+                firstBtn.innerText = '1';
+                firstBtn.onclick = () => { currentPage = 1; fetchMedia(); };
+                container.appendChild(firstBtn);
+                if (startPage > 2) {
+                    const dots = document.createElement('span');
+                    dots.innerText = '...';
+                    dots.style.padding = '8px';
+                    container.appendChild(dots);
+                }
+            }
+
+            for (let i = startPage; i <= endPage; i++) {
+                const btn = document.createElement('button');
+                btn.className = `page-btn ${i === currentPage ? 'active' : ''}`;
+                btn.innerText = i;
+                btn.onclick = () => { currentPage = i; fetchMedia(); };
+                container.appendChild(btn);
+            }
+
+            if (endPage < totalPages) {
+                if (endPage < totalPages - 1) {
+                    const dots = document.createElement('span');
+                    dots.innerText = '...';
+                    dots.style.padding = '8px';
+                    container.appendChild(dots);
+                }
+                const lastBtn = document.createElement('button');
+                lastBtn.className = 'page-btn';
+                lastBtn.innerText = totalPages;
+                lastBtn.onclick = () => { currentPage = totalPages; fetchMedia(); };
+                container.appendChild(lastBtn);
+            }
+
+            // Next
+            const nextBtn = document.createElement('button');
+            nextBtn.className = 'page-btn';
+            nextBtn.innerText = 'Next';
+            nextBtn.disabled = currentPage === totalPages;
+            nextBtn.onclick = () => { currentPage++; fetchMedia(); };
+            container.appendChild(nextBtn);
+        }
+
+        async function downloadMedia(id) {
+            await fetch(`/api/download/${id}`, { method: 'POST' });
+        }
+
+        // Settings Logic
+        const settingsModal = document.getElementById('settings-modal');
+        document.getElementById('settings-btn').addEventListener('click', async () => {
+            const res = await fetch('/api/settings');
+            const data = await res.json();
+            document.getElementById('setting-token').value = data.AUTH_TOKEN;
+            document.getElementById('setting-user').value = data.USER_ID;
+            document.getElementById('setting-dir').value = data.DOWNLOAD_DIR;
+            document.getElementById('setting-db').value = data.DATABASE_URL;
+            settingsModal.style.display = 'block';
+        });
+
+        document.getElementById('settings-cancel').addEventListener('click', () => {
+            settingsModal.style.display = 'none';
+        });
+
+        document.getElementById('settings-save').addEventListener('click', async () => {
+            const body = {
+                AUTH_TOKEN: document.getElementById('setting-token').value,
+                USER_ID: document.getElementById('setting-user').value,
+                DOWNLOAD_DIR: document.getElementById('setting-dir').value,
+                DATABASE_URL: document.getElementById('setting-db').value
+            };
+            
+            const res = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            
+            const data = await res.json();
+            alert(data.message);
+            if (res.ok) {
+                settingsModal.style.display = 'none';
+                updateStats();
+            }
+        });
+
+        // View Switching
+        document.getElementById('view-card-btn').addEventListener('click', () => {
+            currentView = 'card';
+            document.getElementById('media-grid').style.display = 'grid';
+            document.getElementById('media-table-container').style.display = 'none';
+            document.getElementById('view-card-btn').classList.add('btn-active');
+            document.getElementById('view-table-btn').classList.remove('btn-active');
+        });
+
+        document.getElementById('view-table-btn').addEventListener('click', () => {
+            currentView = 'table';
+            document.getElementById('media-grid').style.display = 'none';
+            document.getElementById('media-table-container').style.display = 'block';
+            document.getElementById('view-table-btn').classList.add('btn-active');
+            document.getElementById('view-card-btn').classList.remove('btn-active');
+        });
+
+        // Sorting
+        document.getElementById('sort-select').addEventListener('change', (e) => {
+            currentSort = e.target.value;
+            currentOrder = 'desc'; // Default to desc for new sorts
+            currentPage = 1;
+            fetchMedia();
+        });
+
+        document.querySelectorAll('th[data-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const sort = th.getAttribute('data-sort');
+                if (currentSort === sort) {
+                    currentOrder = currentOrder === 'asc' ? 'desc' : 'asc';
+                } else {
+                    currentSort = sort;
+                    currentOrder = 'asc';
+                }
+                currentPage = 1;
+                fetchMedia();
+            });
+        });
+
+        document.getElementById('sync-btn').addEventListener('click', async () => {
+            const btn = document.getElementById('sync-btn');
+            btn.disabled = true;
+            btn.innerText = 'Syncing...';
+            try {
+                const res = await fetch('/api/sync');
+                const data = await res.json();
+                alert(`Sync complete! Found ${data.new_items} new items.`);
+                currentPage = 1;
+                fetchMedia();
+                updateStats();
+            } catch (e) {
+                alert('Sync failed: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Sync Library';
+            }
+        });
+
+        document.getElementById('download-all-btn').addEventListener('click', async () => {
+            if (!confirm("Are you sure?")) return;
+            const res = await fetch('/api/download_all', { method: 'POST' });
+            const data = await res.json();
+            alert(data.message);
+            updateStats();
+        });
+
+        // Initial fetch
+        fetchMedia();
+        updateStats();
+
+        // Polling
+        setInterval(async () => {
+            updateStats();
+            // Status updates for visible items
+            const totalVisible = document.querySelectorAll('.card').length;
+            const res = await fetch(`/api/media?page=1&per_page=${totalVisible || perPage}&sort_by=${currentSort}&order=${currentOrder}`);
+            const data = await res.json();
+            
+            data.items.forEach(item => {
+                const elements = document.querySelectorAll(`[data-id="${item.id}"]`);
+                elements.forEach(el => {
+                    const statusEl = el.querySelector('.status');
+                    const btn = el.querySelector('button');
+                    
+                    statusEl.className = `status status-${item.status}`;
+                    statusEl.innerText = item.status;
+                    
+                    if (item.status === 'downloaded') {
+                        btn.innerText = 'Redownload';
+                        btn.disabled = false;
+                    } else if (item.status === 'downloading') {
+                        btn.innerText = currentView === 'card' ? 'Downloading...' : 'DL...';
+                        btn.disabled = true;
+                    } else {
+                        btn.innerText = 'Download';
+                        btn.disabled = false;
+                    }
+                });
+            });
+        }, 5000);
+    </script>
+</body>
+</html>
